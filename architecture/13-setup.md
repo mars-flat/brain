@@ -18,7 +18,7 @@ Everything an agent structurally cannot do: create accounts, accept terms, enter
 | **Azure subscription + credit** | ✅ — guard rails in `azure/azure-config.md`; budgets re-spaced 2026-08-27 (§3.2) |
 | **Auth0 account** | ✅ tenant created 2026-08-27 — configuration is scripted (`scripts/auth0-setup.ts`), see the P5 steps below |
 | **OpenAI usage limit** | ✅ set in the platform dashboard 2026-08-27 — the only cap on model spend, which Azure budgets cannot see (§3.2) |
-| **A domain + DNS API** | ✅ since 2026-08-28 — the console edge (§15.1) needs `CONSOLE_DOMAIN`, `CONSOLE_ACME_EMAIL` and a DNS-API token for lego's DNS-01 (Vercel DNS today; the zone had to move off a host without an API). Public DNS points at the tailnet IP; no public IP was added |
+| **A domain + DNS API** | ✅ since 2026-08-28 — the console edge (§15.1) needs `CONSOLE_DOMAIN`, `CONSOLE_ACME_EMAIL` and a DNS-API token for lego's DNS-01 (Vercel DNS today; the zone had to move off a host without an API). Public DNS points at the tailnet IP; no public IP was added. **2026-12-10:** the DNS-API token is a renewal dependency with its own clock — the first one (`brain-dns`) was minted with a 90-day expiry, lapsed 2026-11-25, and DNS-01 then fails with `403 Not authorized`. Create it without an expiry, or put the rotation in Tasks; the same value sits in the laptop `.env` and the VM `deploy/compose/.env` |
 
 ### Needed per phase
 
@@ -89,7 +89,7 @@ DISCORD_GUILD_ID=...       # optional, if using a channel rather than DMs
 | Real upstream credentials for development | Fake MCP servers cover P3 and every test |
 | A second GitHub repo for the vault | ~~§9.1 — local git repo, no remote until P5~~ done 2026-08-27: private `mars-flat/brain-vault` |
 | Azure adapters (Key Vault, Storage Queue, Blob) | One VM runs fine on `secrets-file` / `queue-sqlite`; `ObjectStore` has no adapter because nothing needs one. Build the ports, skip the adapters (§3) |
-| Caddy, TLS certs, a static IP | ~~Dropped~~ **Caddy and a Let's Encrypt certificate are back** for the console edge (2026-08-28, §15.1 — `deploy/compose/Caddyfile`, `deploy/vm/certs.sh`, monthly renewal timer). The static IP stays dropped: the edge is reachable only over the tailnet |
+| Caddy, TLS certs, a static IP | ~~Dropped~~ **Caddy and a Let's Encrypt certificate are back** for the console edge (2026-08-28, §15.1 — `deploy/compose/Caddyfile`, `deploy/vm/certs.sh`, daily renewal timer). The static IP stays dropped: the edge is reachable only over the tailnet |
 
 ---
 
