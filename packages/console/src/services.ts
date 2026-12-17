@@ -9,12 +9,13 @@
  * Live probes and what they need:
  *   azure   ARM read via the VM's managed identity (IMDS), falling back
  *           to the az CLI on a dev laptop; needs `subscription` in config.
- *           VM roster + power state, retail-rate estimate, budgets+spend.
+ *           One line here — machines, budgets and spend are azure.ts.
  *   oidc    unauthenticated OIDC discovery of the console's own issuer.
  *   openai  GET /v1/models with OPENAI_API_KEY if the env carries it.
  *   vercel  GET /v2/user with VERCEL_API_TOKEN if the env carries it.
  */
 
+import { azureProbe } from "./azure.ts";
 import type { ServiceEntry, ServiceToken } from "./config.ts";
 import { esc } from "./html.ts";
 
@@ -40,172 +41,6 @@ export function tokenRows(tokens: ServiceToken[], now: Date): { html: string; wo
         ${esc(t.name)} <span class="muted">${esc(t.expires)}${t.note ? ` — ${esc(t.note)}` : ""}</span></li>`;
     });
   return { html: rows.join(""), worst };
-}
-
-// ── azure ────────────────────────────────────────────────────────────────
-
-const ARM = "https://management.azure.com";
-
-/** IMDS on the VM (managed identity), else the az CLI on a dev laptop. */
-async function armToken(): Promise<{ token: string; via: string } | null> {
-  try {
-    const res = await fetch(
-      "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fmanagement.azure.com%2F",
-      { headers: { Metadata: "true" }, signal: AbortSignal.timeout(3000) },
-    );
-    if (res.ok) {
-      const token = ((await res.json()) as { access_token?: string }).access_token;
-      if (token) return { token, via: "managed identity" };
-    }
-  } catch {}
-  try {
-    const az = Bun.spawnSync([
-      "az",
-      "account",
-      "get-access-token",
-      "--resource",
-      "https://management.azure.com",
-      "--query",
-      "accessToken",
-      "-o",
-      "tsv",
-    ]);
-    const token = az.exitCode === 0 ? az.stdout.toString().trim() : "";
-    if (token) return { token, via: "az cli" };
-  } catch {}
-  return null;
-}
-
-async function arm<T>(token: string, path: string): Promise<T> {
-  const res = await fetch(`${ARM}${path}`, {
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) throw new Error(`ARM ${res.status} on ${path.split("?")[0]}`);
-  return (await res.json()) as T;
-}
-
-/** Public retail-rate lookup (no auth); cached long — prices don't move. */
-const priceCache = new Map<string, { at: number; monthly: number | null }>();
-
-async function monthlyRate(sku: string, region: string): Promise<number | null> {
-  const key = `${sku}/${region}`;
-  const hit = priceCache.get(key);
-  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.monthly;
-  let monthly: number | null = null;
-  try {
-    const filter = `serviceName eq 'Virtual Machines' and armRegionName eq '${region}' and armSkuName eq '${sku}' and priceType eq 'Consumption'`;
-    const res = await fetch(
-      `https://prices.azure.com/api/retail/prices?currencyCode='CAD'&$filter=${encodeURIComponent(filter)}`,
-      { signal: AbortSignal.timeout(8000) },
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        Items?: Array<{ retailPrice: number; productName: string; meterName: string }>;
-      };
-      const linux = (data.Items ?? []).find(
-        (i) =>
-          !i.productName.includes("Windows") &&
-          !i.meterName.includes("Spot") &&
-          !i.meterName.includes("Low Priority"),
-      );
-      if (linux) monthly = linux.retailPrice * 730;
-    }
-  } catch {}
-  priceCache.set(key, { at: Date.now(), monthly });
-  return monthly;
-}
-
-interface ArmVm {
-  id: string;
-  name: string;
-  location: string;
-  properties?: { hardwareProfile?: { vmSize?: string } };
-}
-
-async function azureProbe(subscription: string): Promise<{ html: string; cls: Grade }> {
-  const auth = await armToken();
-  if (!auth)
-    return {
-      html: `<span class="warn">no ARM credential</span> <span class="muted">— needs the VM's managed identity (or az login in dev); showing config only</span>`,
-      cls: "warn",
-    };
-
-  const vms = await arm<{ value: ArmVm[] }>(
-    auth.token,
-    `/subscriptions/${subscription}/providers/Microsoft.Compute/virtualMachines?api-version=2024-07-01`,
-  );
-  const rows = await Promise.all(
-    vms.value.slice(0, 6).map(async (vm) => {
-      const size = vm.properties?.hardwareProfile?.vmSize ?? "?";
-      const [state, rate] = await Promise.all([
-        arm<{ statuses?: Array<{ code: string }> }>(
-          auth.token,
-          `${vm.id}/instanceView?api-version=2024-07-01`,
-        )
-          .then(
-            (iv) =>
-              iv.statuses
-                ?.find((s) => s.code.startsWith("PowerState/"))
-                ?.code.slice("PowerState/".length) ?? "?",
-          )
-          .catch(() => "?"),
-        monthlyRate(size, vm.location),
-      ]);
-      const stateCls = state === "running" ? "ok" : "warn";
-      return `<tr><td>${esc(vm.name)}<br><span class="muted">${esc(vm.location)}</span></td>
-        <td>${esc(size.replace(/^Standard_/, ""))}</td>
-        <td><span class="${stateCls}">${esc(state)}</span></td>
-        <td>${rate ? `~$${rate.toFixed(0)}/mo` : `<span class="muted">?</span>`}</td></tr>`;
-    }),
-  );
-  const vmTable = rows.length
-    ? `<div class="scroll"><table class="slim"><tr><th>vm</th><th>size</th><th>state</th><th>rate (CAD)</th></tr>${rows.join("")}</table></div>`
-    : `<p class="muted">no VMs</p>`;
-
-  let budgetHtml = "";
-  let cls: Grade = "ok";
-  let totalSpend = 0;
-  try {
-    const budgets = await arm<{
-      value: Array<{
-        name: string;
-        properties: {
-          amount: number;
-          timeGrain: string;
-          currentSpend?: { amount: number; unit: string };
-        };
-      }>;
-    }>(
-      auth.token,
-      `/subscriptions/${subscription}/providers/Microsoft.Consumption/budgets?api-version=2023-05-01`,
-    );
-    budgetHtml = `<ul class="plain">${budgets.value
-      .map((b) => {
-        const spent = b.properties.currentSpend?.amount ?? 0;
-        totalSpend += spent;
-        const pct = b.properties.amount > 0 ? (spent / b.properties.amount) * 100 : 0;
-        const bCls: Grade = pct >= 90 ? "bad" : pct >= 60 ? "warn" : "ok";
-        if (bCls === "bad" || (bCls === "warn" && cls === "ok")) cls = bCls;
-        return `<li><span class="${bCls}">${pct.toFixed(0)}%</span> ${esc(b.name)}
-          <span class="muted">$${spent.toFixed(2)} of $${b.properties.amount} ${esc(b.properties.timeGrain.toLowerCase())}</span></li>`;
-      })
-      .join("")}</ul>${
-      totalSpend === 0
-        ? `<p class="muted">all zero is the sponsorship quirk — credit burn can lag or not count as "spend" here; the portal's Cost Management is authoritative</p>`
-        : ""
-    }`;
-  } catch (e) {
-    budgetHtml = `<p class="warn">budgets unavailable: ${esc(e instanceof Error ? e.message : String(e))}</p>`;
-    cls = "warn";
-  }
-
-  return {
-    html: `<span class="ok">ARM live</span> <span class="muted">via ${auth.via}</span>
-      ${vmTable}
-      <p class="sect"><strong>budgets</strong></p>${budgetHtml}`,
-    cls,
-  };
 }
 
 // ── the simpler probes ───────────────────────────────────────────────────
