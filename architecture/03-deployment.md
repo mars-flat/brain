@@ -139,7 +139,9 @@ The collision: revision 3's host (`t4g.medium` equivalent + 64 GiB disk + static
 | `auto-shutdown-cap` | 75 CAD | **180 CAD** | ~460% of steady state. Normal operation never trips it; a runaway still gets killed |
 | `total-credit-cap` | 1000 CAD | **2000 CAD** | Annual credit ceiling, raised to track the larger pool |
 
-The action-group/webhook wiring on `auto-shutdown-cap` was carried through the update and re-verified. Ratios are looser than the 140%/230% originally suggested — deliberate: with ~2000 CAD of credit, a month of headroom costs little, and a tripwire at ~280% still warns days before the shutdown at ~460%.
+**Raised again 2026-12-17** — `monthly-tripwire` → **330 CAD**, `auto-shutdown-cap` → **400 CAD**, `total-credit-cap` → **4000 CAD** — to make room for a second, owner-planned VM (in its own resource group, on ~16 h a day). The ladder is now sized against the credit pool rather than against this stack's steady state: hitting the shutdown cap every month until the credits expire still costs less than the pool. The trade is real and accepted: a runaway in *this* stack alone now has roughly twice the room before anything stops it. `Stop-AllVMs` is still subscription-wide, so the second VM reaching the cap takes brain-vm down with it.
+
+The action-group/webhook wiring on `auto-shutdown-cap` was carried through both updates and re-verified. Ratios (of the 2026-08-27 values) are looser than the 140%/230% originally suggested — deliberate: with ~2000 CAD of credit, a month of headroom costs little, and a tripwire at ~280% still warns days before the shutdown at ~460%.
 
 The principle: **an auto-shutdown that fires during normal operation isn't a safety net, it's an outage generator.** Set it where only a genuine runaway reaches it, and put a human-readable warning below it that actually has room to fire.
 

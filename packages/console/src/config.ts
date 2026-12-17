@@ -106,20 +106,63 @@ export interface ServiceEntry {
   note?: string;
 }
 
+/**
+ * A machine the owner intends to run. It renders as "proposed" with its
+ * estimate until a VM exists in `resource_group`, then as that live VM —
+ * so planning a machine and tracking it are the same config entry (§15.4).
+ */
+export interface PlannedMachine {
+  name: string;
+  resource_group: string;
+  /** ARM SKU name, e.g. Standard_F4as_v7; the rate is looked up live. */
+  size: string;
+  region: string;
+  /** Human summary of the size, e.g. "4 cores · 16 GB". */
+  specs?: string;
+  /** Planned hours on per day; absent = 24. */
+  hours_per_day?: number;
+  /** Intended daily off window, HH:MM in an IANA zone. Display only. */
+  schedule?: { stop: string; start: string; tz: string };
+  /** Flat monthly costs that bill whether or not the VM is on. */
+  extras?: Array<{ name: string; monthly_cad: number }>;
+  /** Alternatives worth showing next to the plan. */
+  compare?: Array<{ label: string; hours_per_day: number }>;
+}
+
+/** The dashboard's azure section (§15.4). */
+export interface AzureConfig {
+  /** Defaults to the azure service entry's subscription. */
+  subscription?: string;
+  /** Billing profile resource id; needed for the live credit balance. */
+  billing_profile?: string;
+  /** YYYY-MM-DD fallback while the billing profile is unreadable. */
+  credit_expires?: string;
+  /** What each budget does at its limit, by budget name. */
+  budget_notes?: Record<string, string>;
+  planned?: PlannedMachine[];
+}
+
 export interface VaultConsoleConfig {
   links: ConsoleLink[];
   expiries: ExpiryItem[];
   services: ServiceEntry[];
+  azure: AzureConfig;
 }
 
 /** `config/console.yaml` in the private vault; absent file = empty config. */
 export function loadVaultConsoleConfig(vaultPath: string): VaultConsoleConfig {
   const file = join(vaultPath, "config", "console.yaml");
-  if (!existsSync(file)) return { links: [], expiries: [], services: [] };
+  if (!existsSync(file)) return { links: [], expiries: [], services: [], azure: {} };
   const raw = Bun.YAML.parse(readFileSync(file, "utf8")) as {
     links?: ConsoleLink[];
     expiries?: ExpiryItem[];
     services?: ServiceEntry[];
+    azure?: AzureConfig;
   } | null;
-  return { links: raw?.links ?? [], expiries: raw?.expiries ?? [], services: raw?.services ?? [] };
+  return {
+    links: raw?.links ?? [],
+    expiries: raw?.expiries ?? [],
+    services: raw?.services ?? [],
+    azure: raw?.azure ?? {},
+  };
 }

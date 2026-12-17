@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrainStore } from "@brain/brainstore";
 import { auditSection } from "./audit-view.ts";
+import { azureSection } from "./azure.ts";
 import type { ConsoleConfig, ExpiryItem, VaultConsoleConfig } from "./config.ts";
 import { esc, page } from "./html.ts";
 import { serviceCards, tokenRows } from "./services.ts";
@@ -225,6 +226,7 @@ export async function dashboardPage(
     )
     .join("");
 
+  const azureHtml = await azureSection(vaultCfg.azure, vaultCfg.services);
   const svcHtml = await serviceCards(vaultCfg.services, cfg.issuer);
   const mcpHtml = await mcpSection(cfg);
 
@@ -237,6 +239,7 @@ export async function dashboardPage(
        ${notice}
      </div>
      <div class="grid">${tileHtml}</div>
+     ${azureHtml}
      <h2>gateway calls <span class="muted">— last 7 days</span></h2>
      ${auditSection(cfg.vaultPath)}
      <h2>services</h2>

@@ -112,12 +112,10 @@ Two sections grew out of that config file (W1.6, 2026-08-28):
 `services:` list in the same private config: the account the owner signs
 in with, the official console link, per-credential expiry rows (same
 grading), and an optional **live probe** the console runs server-side.
-Probes exist only where no new secret is needed: `azure` reads ARM via the
-VM's system-assigned managed identity (IMDS; falls back to the az CLI on a
-dev laptop) for the VM roster + power state, a retail-rate monthly
-estimate (public Prices API, CAD), and budgets with `currentSpend` — which
-the sponsorship subscription reports as zero (credit burn ≠ "spend" to the
-Consumption API; the card says so rather than pretending). `oidc` checks
+Probes exist only where no new secret is needed: `azure` confirms ARM
+answers via the VM's system-assigned managed identity (IMDS; falls back to
+the az CLI on a dev laptop) and links to the azure section below, which
+holds the detail. `oidc` checks
 the console's own issuer discovery; `openai`/`vercel` validate keys the
 env already carries (compose passes them through, absent = config-only).
 The openai card adds month-to-date spend when `OPENAI_ADMIN_KEY` is set —
@@ -130,6 +128,27 @@ server-throttled to one forced refresh per minute so upstream APIs never
 see a button-mash.
 The managed identity needs a one-time Reader grant at subscription scope —
 an owner-run `az role assignment create` (IAM changes stay human).
+
+**The azure section** (2026-12-17, owner-requested) — credits, budgets,
+daily spend, and one card per machine, from the `azure:` block of the same
+private config. Two ideas carry it. **(1) A planned machine and a tracked
+machine are one config entry.** `planned:` names a resource group, a size
+and the intended hours; while no VM exists there the card reads
+"proposed" with its estimate, and when one appears the same card shows
+live state, hours and cost against that estimate — nothing to redeploy.
+The resource group is the join key because it also collects the disk and
+IP a VM name would miss. **(2) Every slice degrades alone.** Machines,
+budgets, costs and credits are separate fetches, and a failed refetch keeps
+the last good value with a note, because Cost Management throttles hard;
+costs cache 30 min, power state 2. Month-end and runway figures are the
+console's own arithmetic (the last seven settled days, floored at the plan
+for a machine too new to have history), not Azure's forecast, which cannot
+know about a machine that does not exist. An earlier revision of this
+chapter said the sponsorship subscription reports spend as zero; it now
+reports real CAD figures. Subscription Reader covers everything except the
+credit balance, which lives at billing scope and needs a separate *Billing
+profile reader* grant (§13); without it that one tile says so. The
+`schedule` field is display only — the console never starts or stops a VM.
 
 **Gateway call analytics** (W1.7, 2026-08-28, owner-requested) — a
 mini-Datadog section: stat tiles, hourly ok/error/blocked bars, top tools
