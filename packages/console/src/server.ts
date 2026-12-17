@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { BrainStore, openDb } from "@brain/brainstore";
 import { openTasksDb, TaskStore } from "@brain/tasks";
 import { architecturePage } from "./architecture.ts";
+import { clearAzureCache } from "./azure.ts";
 import { type ConsoleConfig, loadVaultConsoleConfig } from "./config.ts";
 import { clearTileCache, dashboardPage } from "./dashboard.ts";
 import { graphJson, graphPage } from "./graph.ts";
@@ -192,6 +193,7 @@ export function startConsole(cfg: ConsoleConfig): RunningConsole {
         lastForcedRefresh = Date.now();
         clearTileCache();
         clearProbeCache();
+        clearAzureCache();
         return new Response(null, {
           status: 303,
           headers: { location: "/dashboard?refreshed=1" },

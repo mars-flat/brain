@@ -75,7 +75,7 @@ ${box(870, 652, 240, 74, "systemd timers", ["batch consolidate", "nightly vault 
 ${grp(20, 770, 440, 140, "GITHUB")}
 ${box(40, 800, 400, 95, "mars-flat/brain (public) + brain-vault (private)", ["push to main → Actions — OIDC, zero stored keys", "→ GHCR image → az run-command → doctor gate,", "rollback on red · private remote holds the vault"])}
 ${box(490, 770, 320, 140, "OpenAI API — gpt-5.6-luna", ["extraction + consolidation calls", "structured outputs, batched cadence (§5.8)", "billed outside Azure — dashboard", "usage limit is the control (§7)"])}
-${box(840, 770, 320, 140, "Azure cost guard", ["budgets CAD: 110 tripwire · 180 shutdown", "· 2000 annual credit cap", "at 100% of 180 → action group →", "Stop-AllVMs runbook · no hard cap exists (§3.2)"])}
+${box(840, 770, 320, 140, "Azure cost guard", ["budgets CAD: 330 tripwire · 400 shutdown", "· 4000 annual credit cap", "at 100% of 400 → action group →", "Stop-AllVMs runbook · no hard cap exists (§3.2)"])}
 
 ${flow("M 160 155 V 240", "MCP + login", 60, 205)}
 ${flow("M 360 155 V 240", "HTTPS", 370, 205)}
