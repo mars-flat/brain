@@ -26,7 +26,18 @@ subsumes `tailscale serve`, and `GATEWAY_RESOURCE` migrates to the real
 domain. *Implemented:* Caddy runs under the compose profile `edge`
 (production-only; dev stacks never interpolate it), serving a certificate
 that `deploy/vm/certs.sh` obtains and renews via lego DNS-01 with a
-monthly systemd timer — vanilla Caddy image, no DNS plugin build. Documented escalation if a no-tailnet device ever matters:
+daily systemd timer — vanilla Caddy image, no DNS plugin build. *The
+renewal never worked until 2026-12-10:* the script spoke lego v4's CLI to
+the pinned v5 image (flags before the subcommand, a `renew` verb v5 does
+not have), so every timer run since 2026-09-01 exited 1 unseen and the
+first certificate expired on 2026-11-26, taking `/mcp` and the console
+down for every client. Three things changed: the v5 invocation
+(`lego run …`, which obtains and renews), `caddy reload --force` (a plain
+reload is a no-op on an unchanged Caddyfile, so Caddy would have kept the
+old certificate in memory), and the cadence — monthly left no retry
+inside lego's 30-day renewal window. The DNS-API token is the other half:
+the original one carried a 90-day expiry and lapsed the day before the
+certificate did (§13). Documented escalation if a no-tailnet device ever matters:
 Cloudflare Tunnel + Access, addable without touching the app.
 
 The window to know about: between the registry delegation flip and the new

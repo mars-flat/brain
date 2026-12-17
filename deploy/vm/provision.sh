@@ -121,7 +121,9 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 
-# ── monthly edge-cert renewal (§15.1; deploy/vm/certs.sh is lego DNS-01) ─
+# ── daily edge-cert renewal check (§15.1; deploy/vm/certs.sh is lego DNS-01).
+#    lego renews only inside the last third of the lifetime, so most days
+#    are a no-op; a monthly cadence left no retry before expiry. ───────────
 cat >/etc/systemd/system/brain-certs.service <<'EOF'
 [Unit]
 Description=obtain/renew the edge TLS certificate (lego DNS-01)
@@ -132,9 +134,9 @@ ExecStart=/usr/bin/bash /opt/brain/deploy/vm/certs.sh
 EOF
 cat >/etc/systemd/system/brain-certs.timer <<'EOF'
 [Unit]
-Description=monthly edge cert renewal
+Description=daily edge cert renewal check
 [Timer]
-OnCalendar=monthly
+OnCalendar=daily
 Persistent=true
 RandomizedDelaySec=1h
 [Install]
