@@ -57,7 +57,7 @@ ${box(900, 50, 240, 105, "registered clients", ["console — code+PKCE, confiden
 ${grp(20, 210, 1140, 140, "THE EDGE — A REAL DOMAIN ONLY THE TAILNET CAN REACH (§15.1)")}
 ${box(40, 240, 260, 90, "public DNS — Vercel zone", ["brain.&lt;domain&gt; → tailnet IP", "anyone resolves, nothing routes", "also the DNS-01 API for certs"])}
 ${box(330, 240, 240, 90, "tailnet (WireGuard)", ["the only network path in", "no public IP anywhere"])}
-${box(600, 240, 280, 90, "Caddy :443 (profile: edge)", ["Let's Encrypt cert via lego DNS-01", "monthly renew timer reloads it"])}
+${box(600, 240, 280, 90, "Caddy :443 (profile: edge)", ["Let's Encrypt cert via lego DNS-01", "daily renew timer reloads it"])}
 ${box(910, 240, 230, 90, "routes", ["/mcp* + PRM → gateway", "everything else → console"])}
 
 ${grp(20, 390, 1140, 340, "AZURE brain-vm — Standard_B2pls_v2 ARM · canadacentral · NO PUBLIC IP · DOCKER COMPOSE (§3.1)")}
