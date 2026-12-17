@@ -514,7 +514,7 @@ describe("tasks (§16) — the console's one write path", () => {
     const detail0 = await get(cookie, `/tasks/${id}`);
     // date-only: the due line carries no clock time (history timestamps always do)
     const dueLine = /in 7 days<\/span>\s*<span class="muted">([^<]+)</.exec(detail0)?.[1] ?? "";
-    expect(dueLine).toMatch(/2026$/);
+    expect(dueLine).toMatch(/\d{4}$/);
     expect(dueLine).not.toMatch(/[AP]M/);
     const prompt = await get(cookie, `/tasks/${id}/close?kind=completed`);
     expect(prompt).toContain("schedule again?");
@@ -570,22 +570,25 @@ describe("tasks (§16) — the console's one write path", () => {
         })
       ).status,
     ).toBe(303);
+    // Always next year: a fixed date eventually passes, and this task then
+    // turns up overdue on the board the later tests count.
+    const year = new Date().getUTCFullYear() + 1;
     const reopened = await post(cookie, `/tasks/${id}/reopen`, {
       csrf,
-      due: "2026-12-01",
+      due: `${year}-12-01`,
       has_time: "on",
       time: "09:00",
     });
     expect(reopened.status).toBe(303);
     const again = await get(cookie, `/tasks/${id}`);
-    expect(again).toMatch(/Dec 1, 2026(,| at) 9:00 AM/); // timed, rendered in TASKS_TZ
+    expect(again).toMatch(new RegExp(`Dec 1, ${year}(,| at) 9:00 AM`)); // timed, rendered in TASKS_TZ
     expect(again).toContain("reopened");
     // and back to date-only via reschedule without the time toggle
-    const moved = await post(cookie, `/tasks/${id}/reschedule`, { csrf, due: "2026-12-02" });
+    const moved = await post(cookie, `/tasks/${id}/reschedule`, { csrf, due: `${year}-12-02` });
     expect(moved.headers.get("location")).toBe(`/tasks/${id}?ok=rescheduled`);
     const dated = await get(cookie, `/tasks/${id}`);
-    expect(dated).toContain("Dec 2, 2026");
-    expect(dated).not.toMatch(/Dec 2, 2026(,| at) \d/); // date-only again: no clock
+    expect(dated).toContain(`Dec 2, ${year}`);
+    expect(dated).not.toMatch(new RegExp(`Dec 2, ${year}(,| at) \\d`)); // date-only again: no clock
   });
 
   test("the board: due-by-tomorrow tasks are draggable todo cards whose payload is their own done link; the week stays a list", async () => {
