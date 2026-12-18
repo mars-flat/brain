@@ -18,8 +18,8 @@ import type { AzureConfig, PlannedMachine } from "../src/config.ts";
 const NOW = new Date("2027-01-21T12:00:00Z");
 
 const plan: PlannedMachine = {
-  name: "game",
-  resource_group: "RG-Game", // ARM and cost data disagree on case; matching must not
+  name: "second",
+  resource_group: "RG-Second", // ARM and cost data disagree on case; matching must not
   size: "Standard_X4",
   region: "nowhere",
   hours_per_day: 12,
@@ -37,7 +37,7 @@ const dayList = (group: string, cost: number, from = 1) =>
   }));
 
 const snap = (over: Partial<AzureSnapshot> = {}): AzureSnapshot => ({
-  plannedRates: { game: 0.5 },
+  plannedRates: { second: 0.5 },
   machines: {
     value: [
       { name: "base", group: "rg-base", size: "S", region: "r", state: "running", hourly: 0.05 },
@@ -71,16 +71,16 @@ const snap = (over: Partial<AzureSnapshot> = {}): AzureSnapshot => ({
   ...over,
 });
 
-const gameVm = {
-  name: "game-vm",
-  group: "rg-game",
+const secondVm = {
+  name: "second-vm",
+  group: "rg-second",
   size: "Standard_X4",
   region: "nowhere",
   state: "running",
   hourly: 0.5,
 };
-const withGame = (over: Partial<AzureSnapshot> = {}): AzureSnapshot =>
-  snap({ machines: { value: [...(snap().machines.value ?? []), gameVm] }, ...over });
+const withSecond = (over: Partial<AzureSnapshot> = {}): AzureSnapshot =>
+  snap({ machines: { value: [...(snap().machines.value ?? []), secondVm] }, ...over });
 
 describe("azure arithmetic", () => {
   test("a plan is hours at the live rate plus what bills while it is off", () => {
@@ -99,18 +99,18 @@ describe("azure arithmetic", () => {
     expect(o?.spent).toBeCloseTo(42);
     expect(o?.monthEnd).toBeCloseTo(42 + 2 * 10.5);
     expect(o?.fullMonth).toBeCloseTo(2 * (730 / 24) + 202.5);
-    expect(o?.proposed).toEqual(["game"]);
+    expect(o?.proposed).toEqual(["second"]);
   });
 
   test("a brand-new machine is projected from its plan until it has history", () => {
-    const o = outlook(withGame(), cfg, NOW);
+    const o = outlook(withSecond(), cfg, NOW);
     expect(o?.proposed).toEqual([]);
     expect(o?.fullMonth).toBeCloseTo(2 * (730 / 24) + 202.5);
   });
 
   test("a machine running past its plan is projected from what it really costs", () => {
-    const days = [...dayList("rg-base", 2), ...dayList("rg-game", 12)];
-    const o = outlook(withGame({ days: { value: days } }), cfg, NOW);
+    const days = [...dayList("rg-base", 2), ...dayList("rg-second", 12)];
+    const o = outlook(withSecond({ days: { value: days } }), cfg, NOW);
     expect(o?.fullMonth).toBeCloseTo(14 * (730 / 24));
   });
 
@@ -131,20 +131,20 @@ describe("azure section", () => {
 
   test("the same config goes live by itself once a VM appears in the group", () => {
     const html = renderAzure(
-      withGame({
+      withSecond({
         resources: {
           value: [
             {
-              group: "rg-game",
-              resource: "game-vm",
+              group: "rg-second",
+              resource: "second-vm",
               category: "Virtual Machines",
               unit: "1 Hour",
               cost: 30,
               quantity: 60,
             },
             {
-              group: "rg-game",
-              resource: "game-disk",
+              group: "rg-second",
+              resource: "second-disk",
               category: "Storage",
               unit: "1/Month",
               cost: 5,
@@ -157,20 +157,20 @@ describe("azure section", () => {
       NOW,
     );
     expect(html).not.toContain("proposed");
-    expect(html).toContain("game-vm");
+    expect(html).toContain("second-vm");
     expect(html).toContain("$35.00"); // the disk counts, not just the VM
     expect(html).toContain("stops in 14h 00m");
   });
 
   test("stopped is called out as still billing; deallocated is not", () => {
     const state = (s: string) =>
-      renderAzure(snap({ machines: { value: [{ ...gameVm, state: s }] } }), cfg, NOW);
+      renderAzure(snap({ machines: { value: [{ ...secondVm, state: s }] } }), cfg, NOW);
     expect(state("stopped")).toContain("stopped, still billing");
     expect(state("deallocated")).toContain("off, not billing");
   });
 
   test("running inside the off window is flagged", () => {
-    const html = renderAzure(withGame(), cfg, new Date("2027-01-21T05:00:00Z"));
+    const html = renderAzure(withSecond(), cfg, new Date("2027-01-21T05:00:00Z"));
     expect(html).toContain("running inside its off window");
   });
 
@@ -209,7 +209,7 @@ describe("azure section", () => {
 
   test("names from config and ARM are escaped", () => {
     const html = renderAzure(
-      snap({ machines: { value: [{ ...gameVm, name: "<b>x</b>", group: "other" }] } }),
+      snap({ machines: { value: [{ ...secondVm, name: "<b>x</b>", group: "other" }] } }),
       { planned: [{ ...plan, name: "<i>y</i>" }] },
       NOW,
     );
