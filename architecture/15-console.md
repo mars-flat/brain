@@ -151,7 +151,14 @@ The resource group is the join key because it also collects the disk and
 IP a VM name would miss. **(2) Every slice degrades alone.** Machines,
 budgets, costs and credits are separate fetches, and a failed refetch keeps
 the last good value with a note, because Cost Management throttles hard;
-costs cache 30 min, power state 2. Month-end and runway figures are the
+its two queries cache 4 h and are sent one after the other, budgets and
+credit cache 30 min, power state 2. A 429 from Cost Management is waited
+out, never retried: five minutes, doubling to two hours, and never less
+than its retry-after headers ask, because a rejected request still counts
+against the quota (measured 2026-12-17: the per-client quota read zero
+while the hourly one was 597 of 600). One throttled query holds the other
+back, and the refresh button refetches a cost query at most every 15 min
+and not at all during a wait. Month-end and runway figures are the
 console's own arithmetic (the last seven settled days, floored at the plan
 for a machine too new to have history), not Azure's forecast, which cannot
 know about a machine that does not exist. An earlier revision of this

@@ -12,9 +12,14 @@
  * says so and the rest of the section is unaffected.
  *
  * Three facts that are not obvious from the code:
- *  - Cost Management lags (hours to a day) and throttles hard, so costs
- *    cache for 30 min while power state caches for 2, and a failed refetch
- *    keeps the last good value rather than blanking the card.
+ *  - Cost Management lags (hours to a day) and throttles hard, so its two
+ *    queries cache for 4 h and run one after the other, budgets and credit
+ *    cache for 30 min, power state for 2, and a failed refetch keeps the
+ *    last good value rather than blanking the card.
+ *  - A rejected Cost Management request still counts against its quota, so
+ *    a 429 is waited out (five minutes, doubling to two hours, never less
+ *    than Azure asks) instead of retried: a quick retry prolongs the
+ *    throttle it is waiting for.
  *  - Days in cost data are UTC days; the pace skips today and yesterday
  *    because both can still be filling in.
  *  - Budgets and costs are in the billing currency, the credit lot in USD.
@@ -127,6 +132,27 @@ async function armToken(): Promise<{ token: string; via: string } | null> {
   return null;
 }
 
+/** Azure said "not now"; carries how long its headers asked us to stay away. */
+export class Throttled extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super("throttled by Azure (429)");
+  }
+}
+
+/** The longest wait any header of a 429 asks for, in ms; 0 when none says.
+ *  Cost Management sends one `x-ms-ratelimit-…-retry-after` per exhausted
+ *  quota (qpu, entity, tenant, clienttype) rather than the standard header. */
+export function retryAfterMs(headers: Headers): number {
+  let seconds = 0;
+  headers.forEach((value, name) => {
+    if (name === "retry-after" || /^x-ms-ratelimit-.+-retry-after$/.test(name)) {
+      const n = Number(value);
+      if (Number.isFinite(n)) seconds = Math.max(seconds, n);
+    }
+  });
+  return seconds * 1000;
+}
+
 async function arm<T>(token: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${ARM}${path}`, {
     method: body ? "POST" : "GET",
@@ -138,35 +164,90 @@ async function arm<T>(token: string, path: string, body?: unknown): Promise<T> {
     signal: AbortSignal.timeout(15_000),
   });
   if (res.status === 401 || res.status === 403) throw new Error(`no access (${res.status})`);
-  if (res.status === 429) throw new Error("throttled by Azure (429)");
+  if (res.status === 429) throw new Throttled(retryAfterMs(res.headers));
   if (!res.ok) throw new Error(`ARM ${res.status} on ${path.split("?")[0]?.split("/").pop()}`);
   return (await res.json()) as T;
 }
 
 // ── fetchers ─────────────────────────────────────────────────────────────
 
-const TTL = { machines: 2 * 60_000, costs: 30 * 60_000, rates: 6 * 3_600_000, retry: 30_000 };
+const TTL = {
+  machines: 2 * 60_000,
+  /** Budgets and credit: the Consumption API, which is not the throttled one. */
+  costs: 30 * 60_000,
+  /** Cost Management queries. Its data moves a few times a day at most. */
+  query: 4 * 3_600_000,
+  rates: 6 * 3_600_000,
+  retry: 30_000,
+};
 
-const cache = new Map<string, { at: number; ttl: number; part: Part<unknown> }>();
+/** After a 429: wait this long, doubling per throttle in a row up to the cap. */
+const BACKOFF = { floor: 5 * 60_000, cap: 2 * 3_600_000 };
+/** A manual refresh refetches a Cost Management query no younger than this. */
+const FORCE_FLOOR = 15 * 60_000;
 
-/** Manual dashboard refresh (§15.4). Marks stale rather than dropping, so a
- *  throttled refetch still has the last good value to fall back on. */
-export function clearAzureCache(): void {
-  for (const hit of cache.values()) hit.at = 0;
+/** A quota shared by several parts: one 429 closes it for all of them, so
+ *  the second query is not sent into a throttle the first just found. */
+interface Gate {
+  until: number;
+  fails: number;
+  error: string;
+}
+const costGate: Gate = { until: 0, fails: 0, error: "" };
+
+/** How long to leave a throttled quota alone after its nth 429 in a row. */
+export function throttleDelay(retryAfter: number, fails: number): number {
+  return Math.max(retryAfter, Math.min(BACKOFF.cap, BACKOFF.floor * 2 ** (fails - 1)));
 }
 
-async function part<T>(key: string, ttl: number, make: () => Promise<T>): Promise<Part<T>> {
+const cache = new Map<string, { at: number; ttl: number; hold: number; part: Part<unknown> }>();
+
+/** Manual dashboard refresh (§15.4). Marks stale rather than dropping, so a
+ *  throttled refetch still has the last good value to fall back on. A Cost
+ *  Management part still on hold stays as it is: the button never spends
+ *  that quota faster than FORCE_FLOOR, nor at all during a throttle. */
+export function clearAzureCache(): void {
+  const now = Date.now();
+  for (const hit of cache.values()) if (now >= hit.hold) hit.at = 0;
+}
+
+/** Tests only: forget every cached part and reopen the gate. */
+export function resetAzureCache(): void {
+  cache.clear();
+  Object.assign(costGate, { until: 0, fails: 0, error: "" });
+}
+
+async function part<T>(
+  key: string,
+  ttl: number,
+  make: () => Promise<T>,
+  gate?: Gate,
+): Promise<Part<T>> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < hit.ttl) return hit.part as Part<T>;
+  const last = hit?.part.value as T | undefined;
+  const stale = (error: string): Part<T> =>
+    last === undefined ? { error } : { value: last, error };
+  // Azure asked for quiet on this quota: answer from memory, send nothing.
+  if (gate && Date.now() < gate.until) return stale(gate.error);
   let next: Part<T>;
+  let wait = ttl;
   try {
     next = { value: await make() };
+    if (gate) gate.fails = 0;
   } catch (e) {
     const error = (e instanceof Error ? e.message : String(e)).slice(0, 120);
-    const last = hit?.part.value as T | undefined;
-    next = last === undefined ? { error } : { value: last, error };
+    next = stale(error);
+    wait = TTL.retry;
+    if (e instanceof Throttled) {
+      if (gate) gate.fails += 1;
+      wait = throttleDelay(e.retryAfterMs, gate?.fails ?? 1);
+      if (gate) Object.assign(gate, { until: Date.now() + wait, error });
+    }
   }
-  cache.set(key, { at: Date.now(), ttl: next.error ? TTL.retry : ttl, part: next });
+  const at = Date.now();
+  const hold = gate ? at + (next.error ? wait : FORCE_FLOOR) : 0;
+  cache.set(key, { at, ttl: wait, hold, part: next });
   return next;
 }
 
@@ -379,11 +460,14 @@ async function snapshot(sub: string, cfg: AzureConfig, now: Date): Promise<Azure
   const auth = await credential();
   if (!auth) return null;
   const { token } = auth;
+  // The two Cost Management queries go one after the other, never together:
+  // if the first is throttled, the gate keeps the second from being sent.
+  const resourcesFirst = part("resources", TTL.query, () => fetchResources(token, sub), costGate);
   const [machines, budgets, resources, days, credit, rates] = await Promise.all([
     part("machines", TTL.machines, () => fetchMachines(token, sub)),
     part("budgets", TTL.costs, () => fetchBudgets(token, sub)),
-    part("resources", TTL.costs, () => fetchResources(token, sub)),
-    part("days", TTL.costs, () => fetchDays(token, sub, now)),
+    resourcesFirst,
+    resourcesFirst.then(() => part("days", TTL.query, () => fetchDays(token, sub, now), costGate)),
     part("credit", TTL.costs, () => {
       if (!cfg.billing_profile) throw new Error("azure.billing_profile is not configured");
       return fetchCredit(token, cfg.billing_profile);

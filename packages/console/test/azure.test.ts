@@ -3,15 +3,19 @@
  * synthetic snapshots — no network, no Azure account.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
   type AzureSnapshot,
   azureSection,
+  clearAzureCache,
   dailyPace,
   minutesUntil,
   outlook,
   planMonthly,
   renderAzure,
+  resetAzureCache,
+  retryAfterMs,
+  throttleDelay,
 } from "../src/azure.ts";
 import type { AzureConfig, PlannedMachine } from "../src/config.ts";
 
@@ -219,5 +223,104 @@ describe("azure section", () => {
 
   test("no subscription configured means no section at all", async () => {
     expect(await azureSection({}, [])).toBe("");
+  });
+});
+
+describe("Cost Management throttling", () => {
+  const MIN = 60_000;
+  const realFetch = globalThis.fetch;
+  const cfg: AzureConfig = { subscription: "sub" };
+  let costCalls = 0;
+  let throttled = true;
+  const at = (ms: number) => setSystemTime(new Date(NOW.getTime() + ms));
+  const view = () => azureSection(cfg, []);
+
+  beforeEach(() => {
+    resetAzureCache();
+    costCalls = 0;
+    throttled = true;
+    at(0);
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = String(input);
+      const json = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), init);
+      if (url.includes("169.254.169.254")) return json({ access_token: "t" });
+      if (!url.includes("Microsoft.CostManagement/query")) return json({ value: [] });
+      costCalls += 1;
+      return throttled
+        ? json(
+            {},
+            {
+              status: 429,
+              headers: { "x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after": "31" },
+            },
+          )
+        : json({ properties: { columns: [], rows: [] } });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    setSystemTime();
+    resetAzureCache();
+  });
+
+  test("the wait is the longest any header asks for", () => {
+    const headers = new Headers({
+      "retry-after": "5",
+      "x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after": "31",
+      "x-ms-ratelimit-microsoft.costmanagement-qpu-remaining": "QueriesPerHour:597",
+    });
+    expect(retryAfterMs(headers)).toBe(31_000);
+    expect(retryAfterMs(new Headers())).toBe(0);
+  });
+
+  test("the backoff starts at five minutes, doubles, caps at two hours, and never undercuts Azure", () => {
+    expect(throttleDelay(31_000, 1)).toBe(5 * MIN);
+    expect(throttleDelay(31_000, 2)).toBe(10 * MIN);
+    expect(throttleDelay(31_000, 12)).toBe(120 * MIN);
+    expect(throttleDelay(30 * MIN, 1)).toBe(30 * MIN);
+  });
+
+  test("a 429 is waited out, not retried, and the second query is never sent into it", async () => {
+    expect(await view()).toContain("throttled by Azure (429)");
+    expect(costCalls).toBe(1); // the first query found the throttle; the second stayed home
+
+    at(1 * MIN);
+    await view();
+    clearAzureCache(); // the refresh button does not break the wait either
+    await view();
+    expect(costCalls).toBe(1);
+
+    at(5 * MIN + 1000);
+    await view();
+    expect(costCalls).toBe(2); // one retry after five minutes, throttled again
+
+    at(14 * MIN);
+    await view();
+    expect(costCalls).toBe(2); // the second wait is ten minutes
+  });
+
+  test("once Azure answers, both queries run and then keep for four hours", async () => {
+    throttled = false;
+    await view();
+    expect(costCalls).toBe(2);
+
+    at(1 * MIN);
+    clearAzureCache();
+    await view();
+    expect(costCalls).toBe(2); // a manual refresh this soon does not spend the quota
+
+    at(20 * MIN);
+    clearAzureCache();
+    await view();
+    expect(costCalls).toBe(4); // past the floor, it does
+
+    at(4 * 60 * MIN);
+    await view();
+    expect(costCalls).toBe(4);
+
+    at(4 * 60 * MIN + 21 * MIN);
+    await view();
+    expect(costCalls).toBe(6);
   });
 });
